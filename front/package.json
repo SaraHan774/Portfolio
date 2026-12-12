@@ -16,10 +16,10 @@
     "@tanstack/react-query": "^5.90.12",
     "@tanstack/react-query-devtools": "^5.91.1",
     "body-scroll-lock": "^4.0.0-beta.0",
-    "firebase": "^12.6.0",
+    "firebase": "^12.19.0",
     "firebase-admin": "^13.10.0",
     "framer-motion": "^12.23.24",
-    "next": "^16.0.7",
+    "next": "^16.5.1",
     "overlayscrollbars": "^2.13.0",
     "overlayscrollbars-react": "^0.5.6",
     "react": "19.2.0",
@@ -42,5 +42,8 @@
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^4.0.16"
+  },
+  "overrides": {
+    "eslint-plugin-react-hooks": "7.0.1"
   }
 }

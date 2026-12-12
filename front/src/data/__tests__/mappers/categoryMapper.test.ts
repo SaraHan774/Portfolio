@@ -127,13 +127,13 @@ describe('categoryMapper', () => {
           keywords: [
             { id: 'kw-1', name: 'keyword1', startIndex: 0, endIndex: 8, workOrders: [] },
           ],
-        } as SentenceCategory,
+        } as unknown as SentenceCategory,
         {
           id: 'cat-2',
           keywords: [
             { id: 'kw-2', name: 'keyword2', startIndex: 0, endIndex: 8, workOrders: [] },
           ],
-        } as SentenceCategory,
+        } as unknown as SentenceCategory,
       ];
 
       const result = findKeywordById(categories, 'kw-2');
@@ -150,7 +150,7 @@ describe('categoryMapper', () => {
           keywords: [
             { id: 'kw-1', name: 'keyword1', startIndex: 0, endIndex: 8, workOrders: [] },
           ],
-        } as SentenceCategory,
+        } as unknown as SentenceCategory,
       ];
 
       const result = findKeywordById(categories, 'kw-999');
@@ -167,13 +167,13 @@ describe('categoryMapper', () => {
           keywords: [
             { id: 'kw-1', name: 'keyword1', startIndex: 0, endIndex: 8, workOrders: [] },
           ],
-        } as SentenceCategory,
+        } as unknown as SentenceCategory,
         {
           id: 'cat-2',
           keywords: [
             { id: 'kw-2', name: 'keyword2', startIndex: 0, endIndex: 8, workOrders: [] },
           ],
-        } as SentenceCategory,
+        } as unknown as SentenceCategory,
       ];
 
       const result = findSentenceCategoryByKeywordId(categories, 'kw-2');
@@ -189,7 +189,7 @@ describe('categoryMapper', () => {
           keywords: [
             { id: 'kw-1', name: 'keyword1', startIndex: 0, endIndex: 8, workOrders: [] },
           ],
-        } as SentenceCategory,
+        } as unknown as SentenceCategory,
       ];
 
       const result = findSentenceCategoryByKeywordId(categories, 'kw-999');
