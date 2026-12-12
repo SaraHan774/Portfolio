@@ -44,6 +44,7 @@
     "vitest": "^4.0.16"
   },
   "overrides": {
-    "eslint-plugin-react-hooks": "7.0.1"
+    "eslint-plugin-react-hooks": "7.0.1",
+    "@grpc/grpc-js": "~1.14.7"
   }
 }
