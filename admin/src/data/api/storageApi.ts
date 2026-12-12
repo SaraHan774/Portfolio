@@ -8,6 +8,7 @@ import {
   getDownloadURL,
   deleteObject,
   listAll,
+  type UploadMetadata,
 } from 'firebase/storage';
 import { storage } from './client';
 import { storagePaths, appConfig } from '../../core/constants';
@@ -22,6 +23,32 @@ const logger = createLogger('storageApi');
  * 허용된 이미지 확장자
  */
 const ALLOWED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif'] as const;
+
+/**
+ * 확장자 → 이미지 MIME 타입 (Blob.type이 비어 있을 때의 대체값)
+ */
+const IMAGE_CONTENT_TYPES: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  ico: 'image/x-icon',
+};
+
+/**
+ * 업로드 메타데이터 생성 (#77)
+ * storage.rules는 contentType이 image/* 인 업로드만 허용한다. 브라우저/OS에 따라
+ * File.type이 빈 문자열(예: .ico)이면 SDK가 application/octet-stream으로 보내 거부되므로,
+ * 확장자로 이미지 MIME을 보정해 명시적으로 전달한다.
+ */
+export const getImageUploadMetadata = (data: Blob, fileName: string): UploadMetadata => {
+  if (data.type.startsWith('image/')) {
+    return { contentType: data.type };
+  }
+  const extension = fileName.split('.').pop()?.toLowerCase() ?? '';
+  return { contentType: IMAGE_CONTENT_TYPES[extension] ?? 'image/png' };
+};
 
 /**
  * 동시 업로드 제한
@@ -81,19 +108,19 @@ export const uploadImage = async (
 
     const originalUpload = onProgress
       ? new Promise<void>((resolve, reject) => {
-          const uploadTask = uploadBytesResumable(originalRef, originalData);
+          const uploadTask = uploadBytesResumable(originalRef, originalData, getImageUploadMetadata(originalData, originalFileName));
           uploadTask.on('state_changed',
             (snapshot) => onProgress((snapshot.bytesTransferred / snapshot.totalBytes) * 100),
             reject,
             () => resolve()
           );
         })
-      : uploadBytes(originalRef, originalData);
+      : uploadBytes(originalRef, originalData, getImageUploadMetadata(originalData, originalFileName));
 
     // 원본 + 썸네일 동시 업로드
     await Promise.all([
       originalUpload,
-      uploadBytes(thumbnailRef, thumbnail),
+      uploadBytes(thumbnailRef, thumbnail, getImageUploadMetadata(thumbnail, compressedFileName)),
     ]);
 
     // 다운로드 URL 동시 획득
@@ -244,7 +271,7 @@ export const uploadFavicon = async (file: File): Promise<string> => {
   try {
     // 새 파비콘 업로드
     const faviconRef = ref(storage, `${storagePaths.favicon}/favicon.ico`);
-    await uploadBytes(faviconRef, file);
+    await uploadBytes(faviconRef, file, getImageUploadMetadata(file, file.name));
     const url = await getDownloadURL(faviconRef);
     logger.info('파비콘 업로드 성공', { action: 'uploadFavicon' });
     return url;
@@ -286,7 +313,7 @@ export const uploadHomeIcon = async (file: File): Promise<string> => {
     const extension = file.name.split('.').pop()?.toLowerCase() || 'png';
     const homeIconRef = ref(storage, `${storagePaths.homeIcon}/home-icon.${extension}`);
 
-    await uploadBytes(homeIconRef, file);
+    await uploadBytes(homeIconRef, file, getImageUploadMetadata(file, file.name));
     const url = await getDownloadURL(homeIconRef);
 
     logger.info('홈 아이콘 업로드 성공', { action: 'uploadHomeIcon' });
@@ -316,7 +343,7 @@ export const uploadHomeIconHover = async (file: File): Promise<string> => {
     const extension = file.name.split('.').pop()?.toLowerCase() || 'png';
     const homeIconHoverRef = ref(storage, `${storagePaths.homeIcon}/home-icon-hover.${extension}`);
 
-    await uploadBytes(homeIconHoverRef, file);
+    await uploadBytes(homeIconHoverRef, file, getImageUploadMetadata(file, file.name));
     const url = await getDownloadURL(homeIconHoverRef);
 
     logger.info('홈 아이콘 호버 업로드 성공', { action: 'uploadHomeIconHover' });
