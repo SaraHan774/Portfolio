@@ -10,7 +10,6 @@ export {
   useIsAdmin,
   useRequireAuth,
   useRequireAdmin,
-  useSetUserRole,
 } from './useAuth';
 
 // Works Hooks

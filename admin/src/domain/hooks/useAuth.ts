@@ -3,13 +3,12 @@
  * Repository 레이어를 통해 데이터 접근
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   loginWithGoogle,
   logout,
   getCurrentUser,
   onAuthChange,
-  setUserRole,
   isAdmin,
   authCacheKeys,
 } from '../../data/repository';
@@ -111,29 +110,6 @@ export const useAuth = () => {
     login,
     logout: logoutUser,
   };
-};
-
-/**
- * 관리자 전용 역할 변경 Mutation
- *
- * @remarks
- * 캐시된 사용자 정보로 권한 검사를 수행합니다.
- * 캐시가 stale할 수 있으므로, 중요한 권한 변경 전에는
- * useCurrentUser().refetch()로 최신 데이터를 확보하세요.
- *
- * 서버측에서도 권한 검사가 이루어지므로 보안상 안전합니다.
- */
-export const useSetUserRole = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({ userId, role }: { userId: string; role: 'admin' | 'viewer' }) => {
-      // 캐시에서 사용자 정보 가져오기 (stale closure 방지)
-      // 참고: 서버측 authApi.setUserRole에서도 권한 검사 수행
-      const currentUser = queryClient.getQueryData<User | null>(authCacheKeys.user()) ?? null;
-      return setUserRole(userId, role, currentUser);
-    },
-  });
 };
 
 /**

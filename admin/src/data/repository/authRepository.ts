@@ -48,18 +48,6 @@ export const onAuthChange = (callback: (user: User | null) => void): (() => void
 };
 
 /**
- * 사용자 역할 변경 (관리자 전용)
- * @throws {AuthError} 권한이 없는 경우
- */
-export const setUserRole = async (
-  userId: string,
-  role: 'admin' | 'viewer',
-  currentUser: User | null
-): Promise<void> => {
-  return authApi.setUserRole(userId, role, currentUser);
-};
-
-/**
  * 관리자 여부 확인
  */
 export const isAdmin = (user: User | null): boolean => {

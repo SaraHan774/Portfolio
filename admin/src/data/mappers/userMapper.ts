@@ -6,42 +6,27 @@ import { Timestamp } from 'firebase/firestore';
 import type { User } from '../../core/types';
 
 /**
- * Firebase Auth User + Firestore 데이터를 앱 User 모델로 변환
+ * ID 토큰 custom claims 에서 관리자 여부 판단
+ * - 권한의 유일한 근거는 `admin === true` claim (Firestore role 은 사용하지 않음)
+ */
+export const hasAdminClaim = (claims?: Record<string, unknown>): boolean =>
+  claims?.admin === true;
+
+/**
+ * Firebase Auth User + ID 토큰 claims + Firestore 데이터를 앱 User 모델로 변환
+ * - role 은 custom claim 에서만 파생 (Firestore role 필드는 무시)
  */
 export const mapFirebaseUserToUser = (
   firebaseUser: FirebaseUser,
-  firestoreData?: Record<string, unknown>
+  firestoreData?: Record<string, unknown>,
+  claims?: Record<string, unknown>
 ): User => ({
   id: firebaseUser.uid,
   email: firebaseUser.email || '',
   googleId: firebaseUser.providerData[0]?.uid || '',
   displayName: firebaseUser.displayName || '',
   profileImage: firebaseUser.photoURL || undefined,
-  role: (firestoreData?.role as 'admin' | 'viewer') || 'viewer',
+  role: hasAdminClaim(claims) ? 'admin' : 'viewer',
   createdAt: (firestoreData?.createdAt as Timestamp)?.toDate() || new Date(),
   lastLoginAt: new Date(),
 });
-
-/**
- * User 도메인 모델을 Firestore 저장용 데이터로 변환
- */
-export const mapUserToFirestore = (
-  user: User,
-  isNew: boolean
-): Record<string, unknown> => {
-  if (isNew) {
-    return {
-      email: user.email,
-      googleId: user.googleId,
-      displayName: user.displayName,
-      profileImage: user.profileImage,
-      role: 'viewer', // 신규 사용자는 기본적으로 viewer
-    };
-  }
-
-  // 기존 사용자: 로그인 관련 정보만 업데이트
-  return {
-    displayName: user.displayName,
-    profileImage: user.profileImage,
-  };
-};

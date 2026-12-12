@@ -20,7 +20,7 @@ import type { User } from '../../core/types';
 const logger = createLogger('authApi');
 
 /**
- * Firestore에서 사용자 추가 정보 조회
+ * Firestore에서 사용자 추가 정보 조회 (표시용 프로필)
  */
 const fetchUserData = async (uid: string): Promise<Record<string, unknown> | null> => {
   try {
@@ -34,7 +34,36 @@ const fetchUserData = async (uid: string): Promise<Record<string, unknown> | nul
 };
 
 /**
- * Firestore에 사용자 정보 저장/업데이트
+ * ID 토큰 custom claims 조회
+ * - 강제 갱신(true)하여 최근 부여/회수된 admin claim 을 즉시 반영
+ */
+const fetchTokenClaims = async (firebaseUser: FirebaseUser): Promise<Record<string, unknown>> => {
+  try {
+    const tokenResult = await firebaseUser.getIdTokenResult(true);
+    return tokenResult.claims;
+  } catch (error) {
+    logger.error('토큰 claims 조회 실패', error, { action: 'fetchTokenClaims', userId: firebaseUser.uid });
+    throw new AuthError('권한 정보를 확인할 수 없습니다.', 'TOKEN_CLAIMS_ERROR');
+  }
+};
+
+/**
+ * Firebase User -> 앱 User 변환 (Firestore 프로필 + admin claim)
+ */
+const resolveUser = async (
+  firebaseUser: FirebaseUser
+): Promise<{ user: User; isNew: boolean }> => {
+  const [firestoreData, claims] = await Promise.all([
+    fetchUserData(firebaseUser.uid),
+    fetchTokenClaims(firebaseUser),
+  ]);
+  const user = mapFirebaseUserToUser(firebaseUser, firestoreData || undefined, claims);
+  return { user, isNew: !firestoreData };
+};
+
+/**
+ * Firestore에 사용자 프로필 저장/업데이트
+ * - 권한 필드(role)는 클라이언트에서 쓰지 않는다 (firestore.rules 에서도 거부)
  */
 const saveUserData = async (user: User, isNew: boolean): Promise<void> => {
   try {
@@ -46,7 +75,6 @@ const saveUserData = async (user: User, isNew: boolean): Promise<void> => {
         googleId: user.googleId,
         displayName: user.displayName,
         ...(user.profileImage !== undefined && { profileImage: user.profileImage }),
-        role: 'viewer',
         createdAt: serverTimestamp(),
         lastLoginAt: serverTimestamp(),
       });
@@ -74,11 +102,9 @@ const saveUserData = async (user: User, isNew: boolean): Promise<void> => {
 export const loginWithGoogle = async (): Promise<User> => {
   try {
     const result = await signInWithPopup(auth, googleProvider);
-    const firestoreData = await fetchUserData(result.user.uid);
-    const isNew = !firestoreData;
-    const user = mapFirebaseUserToUser(result.user, firestoreData || undefined);
+    const { user, isNew } = await resolveUser(result.user);
     await saveUserData(user, isNew);
-    logger.info('로그인 성공', { action: 'loginWithGoogle', userId: user.id });
+    logger.info('로그인 성공', { action: 'loginWithGoogle', userId: user.id, role: user.role });
     return user;
   } catch (error) {
     logger.error('로그인 실패', error, { action: 'loginWithGoogle' });
@@ -89,6 +115,9 @@ export const loginWithGoogle = async (): Promise<User> => {
 /**
  * Emulator 전용 테스트 로그인
  * Email/Password 방식으로 테스트 계정 자동 생성 후 로그인
+ *
+ * 클라이언트는 custom claim 을 설정할 수 없으므로 admin 권한은
+ * `node scripts/emulator-seed-admin.mjs` 로 부여해야 한다 (EMULATOR.md 참고).
  */
 export const loginWithEmulator = async (): Promise<User> => {
   const testEmail = 'admin@test.com';
@@ -103,23 +132,20 @@ export const loginWithEmulator = async (): Promise<User> => {
       result = await createUserWithEmailAndPassword(auth, testEmail, testPassword);
     }
 
-    const firestoreData = await fetchUserData(result.user.uid);
-    const isNew = !firestoreData;
-    const user = mapFirebaseUserToUser(result.user, firestoreData || undefined);
+    const resolved = await resolveUser(result.user);
+    const { isNew } = resolved;
+    const user = isNew ? { ...resolved.user, displayName: '테스트 관리자' } : resolved.user;
+    await saveUserData(user, isNew);
 
-    // 테스트 유저는 항상 admin 역할로 저장
-    if (isNew) {
-      const adminUser = { ...user, role: 'admin' as const, displayName: '테스트 관리자' };
-      await saveUserData(adminUser, true);
-      // role을 admin으로 명시적 업데이트
-      const userDocRef = doc(db, collections.users, user.id);
-      await setDoc(userDocRef, { role: 'admin' }, { merge: true });
-      logger.info('Emulator 테스트 계정 생성', { action: 'loginWithEmulator', userId: user.id });
-      return adminUser;
+    if (user.role !== 'admin') {
+      logger.warn('Emulator 테스트 계정에 admin claim 없음 — scripts/emulator-seed-admin.mjs 실행 필요', {
+        action: 'loginWithEmulator',
+        userId: user.id,
+      });
     }
 
     logger.info('Emulator 로그인 성공', { action: 'loginWithEmulator', userId: user.id });
-    return { ...user, role: (firestoreData?.role as 'admin' | 'viewer') || 'admin' };
+    return user;
   } catch (error) {
     logger.error('Emulator 로그인 실패', error, { action: 'loginWithEmulator' });
     throw new AuthError('Emulator 로그인에 실패했습니다.', 'EMULATOR_LOGIN_ERROR');
@@ -150,8 +176,7 @@ export const getCurrentUser = (): Promise<User | null> => {
         unsubscribe();
         try {
           if (firebaseUser) {
-            const firestoreData = await fetchUserData(firebaseUser.uid);
-            const user = mapFirebaseUserToUser(firebaseUser, firestoreData || undefined);
+            const { user } = await resolveUser(firebaseUser);
             resolve(user);
           } else {
             resolve(null);
@@ -187,8 +212,7 @@ export const onAuthChange = (callback: (user: User | null) => void): (() => void
     inFlightAuthRequest = (async () => {
       try {
         if (firebaseUser) {
-          const firestoreData = await fetchUserData(firebaseUser.uid);
-          const user = mapFirebaseUserToUser(firebaseUser, firestoreData || undefined);
+          const { user } = await resolveUser(firebaseUser);
           callback(user);
         } else {
           callback(null);
@@ -205,46 +229,9 @@ export const onAuthChange = (callback: (user: User | null) => void): (() => void
 };
 
 /**
- * 사용자 역할 변경 (관리자 전용)
- * @throws {AuthError} 권한이 없는 경우
- */
-export const setUserRole = async (
-  userId: string,
-  role: 'admin' | 'viewer',
-  currentUser: User | null
-): Promise<void> => {
-  // 권한 검사
-  if (!currentUser || currentUser.role !== 'admin') {
-    logger.warn('권한 없는 역할 변경 시도', {
-      action: 'setUserRole',
-      targetUserId: userId,
-      attemptedBy: currentUser?.id,
-    });
-    throw new AuthError('관리자만 역할을 변경할 수 있습니다.', 'PERMISSION_DENIED');
-  }
-
-  // 자기 자신의 역할 변경 방지
-  if (userId === currentUser.id) {
-    throw new AuthError('자신의 역할은 변경할 수 없습니다.', 'SELF_ROLE_CHANGE_ERROR');
-  }
-
-  try {
-    const userDocRef = doc(db, collections.users, userId);
-    await setDoc(userDocRef, { role }, { merge: true });
-    logger.info('사용자 역할 변경', {
-      action: 'setUserRole',
-      targetUserId: userId,
-      newRole: role,
-      changedBy: currentUser.id,
-    });
-  } catch (error) {
-    logger.error('역할 변경 실패', error, { action: 'setUserRole', targetUserId: userId });
-    throw new AuthError('역할 변경에 실패했습니다.', 'SET_ROLE_ERROR');
-  }
-};
-
-/**
- * 관리자 여부 확인
+ * 관리자 여부 확인 (ID 토큰 admin claim 기반으로 매핑된 role)
+ *
+ * 참고: 역할 변경은 클라이언트에서 불가. scripts/set-admin-claim.mjs 사용.
  */
 export const isAdmin = (user: User | null): boolean => {
   return user?.role === 'admin';
