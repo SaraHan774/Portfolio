@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, MutationCache } from '@tanstack/react-query';
 import { triggerFrontRevalidation } from './data/api/revalidate';
-import { ConfigProvider, Spin, App as AntdApp } from 'antd';
+import { ConfigProvider, Spin, App as AntdApp, Result, Button } from 'antd';
 import koKR from 'antd/locale/ko_KR';
 import MainLayout from './layouts/MainLayout';
 import Login from './pages/Login';
@@ -11,7 +11,7 @@ import WorksList from './pages/WorksList';
 import WorkForm from './pages/WorkForm';
 import Categories from './pages/Categories';
 import Settings from './pages/Settings';
-import { useAuthStore } from './state';
+import { useAuthStore, selectIsAdmin } from './state';
 import './App.css';
 
 // React Query 클라이언트 설정
@@ -35,9 +35,31 @@ const queryClient = new QueryClient({
   },
 });
 
-// 인증이 필요한 라우트를 보호하는 컴포넌트
+// 로그인했지만 admin claim 이 없는 사용자에게 보여주는 화면
+const AccessDenied = () => {
+  const { user, logout } = useAuthStore();
+
+  return (
+    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
+      <Result
+        status="403"
+        title="접근 권한이 없습니다"
+        subTitle={`${user?.email ?? '현재 계정'}은(는) 관리자 권한이 없습니다. 권한을 받은 뒤 다시 로그인해주세요.`}
+        extra={
+          <Button type="primary" onClick={() => void logout()}>
+            로그아웃
+          </Button>
+        }
+      />
+    </div>
+  );
+};
+
+// 인증 + 관리자 권한(admin custom claim)이 필요한 라우트를 보호하는 컴포넌트
+// 실제 접근 제어는 firestore.rules / storage.rules 에서 이루어지며, 이 화면은 UX 용도다.
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { isAuthenticated, isLoading } = useAuthStore();
+  const isAdmin = useAuthStore(selectIsAdmin);
 
   // 로딩 중일 때 스피너 표시
   if (isLoading) {
@@ -50,6 +72,10 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
+  }
+
+  if (!isAdmin) {
+    return <AccessDenied />;
   }
 
   return <>{children}</>;

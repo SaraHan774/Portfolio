@@ -11,62 +11,65 @@
 
 ### admin (관리자 대시보드)
 
-Firebase Auth + Google OAuth. Zustand `authStore`로 상태 관리.
+Firebase Auth + Google OAuth (신규 가입 비활성화). Zustand `authStore`로 상태 관리.
 
-```typescript
-// state/authStore.ts
-interface AuthStore {
-  user: FirebaseUser | null;
-  isAuthenticated: boolean;
-  isAdmin: boolean;
-  login: () => Promise<void>;
-  logout: () => Promise<void>;
-}
-```
+**관리자 판별 = ID 토큰 custom claim `admin === true`** (#77)
 
-**보호 라우트**: `useRequireAdmin` Hook으로 관리자 권한 강제.
+- `authApi`가 로그인/앱 시작(인증 상태 초기화) 시 `getIdTokenResult(true)`로 토큰을 강제 갱신해 claim을 읽고, `user.role`을 claim에서만 파생합니다 (`userMapper.hasAdminClaim`).
+- Firestore `users/{uid}.role`은 **권한 근거가 아닙니다** (레거시 표시용). 클라이언트는 `role`을 쓰지 않으며 규칙에서도 거부됩니다.
+- 로그인했지만 claim이 없는 계정은 `ProtectedRoute`에서 403 "접근 권한이 없습니다" 화면(로그아웃 버튼)을 봅니다.
+- 클라이언트 체크는 UX일 뿐이며, 실제 접근 제어는 아래 보안 규칙이 담당합니다.
 
-```typescript
-// domain/hooks/useRequireAdmin.ts
-export function useRequireAdmin() {
-  const isAdmin = useIsAdmin();
-  const navigate = useNavigate();
+claim 부여/회수는 Admin SDK 스크립트로만 합니다 (클라이언트 불가):
 
-  useEffect(() => {
-    if (!isAdmin) navigate('/login', { replace: true });
-  }, [isAdmin]);
-}
+```bash
+cd scripts && npm ci
+gcloud auth application-default login          # ADC (최초 1회)
+node set-admin-claim.mjs <email> --project <projectId>            # 부여
+node set-admin-claim.mjs <email> --project <projectId> --remove   # 회수
 ```
 
 ---
 
-## 2. Firestore 보안 규칙
+## 2. Firestore / Storage 보안 규칙
 
-실제 접근 제어는 클라이언트 코드가 아닌 `firestore.rules`에서 이루어집니다.
+`firestore.rules`, `storage.rules`가 **프로덕션·에뮬레이터 공통 단일 소스**입니다 (Console에서 직접 수정 금지).
 
 ```javascript
-// firestore.rules (현재 설정)
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-
-    // works, sentenceCategories, exhibitionCategories, settings
-    // → 누구나 읽기 가능 (공개 포트폴리오)
-    // → 인증된 사용자만 쓰기 가능 (admin)
-    match /works/{workId} {
-      allow read: if true;
-      allow write: if request.auth != null;
-    }
-
-    // users → 본인만 읽기/쓰기
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-    }
-  }
+function isAdmin() {
+  return request.auth != null && request.auth.token.admin == true;
 }
 ```
 
-**중요**: 클라이언트에서 권한 체크만으로는 부족합니다. 규칙 수정은 `firestore.rules`에서 해야 합니다.
+| 대상 | 읽기 | 쓰기 |
+|------|------|------|
+| Firestore `settings/**`, `works`, `sentenceCategories`, `exhibitionCategories` | 누구나 | `isAdmin()` |
+| Firestore `users/{uid}` | 본인 또는 관리자 | 본인만, 프로필 필드만 (`role` 등 권한 필드 불가), 삭제 불가 |
+| Firestore 그 외 | 거부 | 거부 |
+| Storage `works/**` | 누구나 | `isAdmin()` + `image/*` + 15MB 미만, 삭제는 `isAdmin()` |
+| Storage `settings/**` (파비콘/홈 아이콘) | `isAdmin()` | `isAdmin()` + `image/*` + 15MB 미만 |
+| Storage 그 외 | `isAdmin()` | `isAdmin()` |
+
+> Storage 규칙은 OR로 합쳐지므로 catch-all 규칙에서 `works`/`settings`를 제외해야 크기·타입 제한이 우회되지 않습니다.
+
+### 규칙 테스트
+
+`rules-tests/` (`@firebase/rules-unit-testing` + Vitest, `demo-` 프로젝트 전용 — 실제 프로젝트와 무관):
+
+```bash
+cd rules-tests && npm ci && cd ..
+firebase emulators:exec --only firestore,storage --project demo-portfolio "npm --prefix rules-tests test"
+```
+
+### 배포 순서 (관리자 claim 도입 시)
+
+규칙을 먼저 배포하면 관리자도 쓰기가 막히므로 반드시 아래 순서로 진행합니다.
+
+1. `node scripts/set-admin-claim.mjs <관리자 email> --project portfolio-nhb` 로 claim 부여 (출력 `claims: {"admin":true}` 확인)
+2. 관리자가 admin 앱에서 **로그아웃 → 재로그인** (또는 새로고침; 앱이 토큰을 강제 갱신) 후 대시보드 접근 확인
+3. admin 앱 배포 (claim 기반 권한 판별 코드)
+4. `firebase deploy --only firestore:rules,storage --project portfolio-nhb`
+5. 비관리자 계정으로 쓰기가 거부되는지, 공개 사이트 읽기가 정상인지 확인
 
 ---
 

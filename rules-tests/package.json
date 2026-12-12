@@ -1,0 +1,15 @@
+{
+  "name": "portfolio-rules-tests",
+  "private": true,
+  "description": "firestore.rules / storage.rules 에뮬레이터 테스트 (demo- 프로젝트 전용)",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:emulator": "cd .. && firebase emulators:exec --only firestore,storage --project demo-portfolio \"npm --prefix rules-tests test\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.0.0",
+    "vitest": "^3.2.4"
+  }
+}
