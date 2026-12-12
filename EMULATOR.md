@@ -38,8 +38,20 @@ npm run dev:emulator
 ## 로그인
 
 - **Admin (Emulator 모드)**: 로그인 페이지에 "테스트 계정으로 로그인" 버튼이 표시됨
-  - `admin@test.com` 계정이 자동 생성되며 admin 권한 부여
-  - Google OAuth 대신 Email/Password 방식 사용
+  - `admin@test.com` 계정이 없으면 자동 생성됨 (Google OAuth 대신 Email/Password)
+  - 관리자 권한은 ID 토큰 custom claim `admin: true` 로만 판단함 (#77). 클라이언트는 claim 을 설정할 수 없으므로
+    **에뮬레이터 실행 중에 아래 스크립트를 한 번 실행**해야 함 (안 하면 로그인 후 403 "접근 권한이 없습니다" 화면):
+
+    ```bash
+    cd ~/Portfolio/scripts
+    npm ci   # 최초 1회 (firebase-admin)
+    FIREBASE_AUTH_EMULATOR_HOST=localhost:9099 node emulator-seed-admin.mjs
+    ```
+
+    - `admin@test.com` 계정을 생성(없으면)하고 `{ admin: true }` claim 을 설정함
+    - `FIREBASE_AUTH_EMULATOR_HOST` 가 없으면 실행을 거부함 (프로덕션 오작동 방지)
+    - 이미 로그인 중이었다면 로그아웃 후 다시 로그인
+    - `npm run emulators` 는 Auth 데이터도 `admin/emulator-data/` 에 저장하므로 보통 최초 1회면 충분
 - **Front**: 인증 불필요 (공개 페이지)
 
 ## 데이터 관리

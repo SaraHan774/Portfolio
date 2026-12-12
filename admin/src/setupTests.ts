@@ -32,7 +32,6 @@ vi.mock('./data/repository', () => ({
   logout: vi.fn(),
   getCurrentUser: vi.fn(),
   onAuthChange: vi.fn(),
-  setUserRole: vi.fn(),
   isAdmin: vi.fn().mockReturnValue(false),
   authCacheKeys: {
     all: () => ['auth'],

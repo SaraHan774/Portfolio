@@ -1,0 +1,13 @@
+{
+  "name": "portfolio-scripts",
+  "private": true,
+  "description": "운영 보조 스크립트 (admin custom claim 관리 등). firebase-admin 전용 격리 패키지",
+  "type": "module",
+  "scripts": {
+    "set-admin-claim": "node set-admin-claim.mjs",
+    "emulator:seed-admin": "node emulator-seed-admin.mjs"
+  },
+  "devDependencies": {
+    "firebase-admin": "^13.0.0"
+  }
+}

@@ -1,10 +1,40 @@
 rules_version = '2';
+
+// Storage 보안 규칙 (#77)
+// 이 파일이 프로덕션/에뮬레이터 공통 단일 소스다. (`firebase deploy --only storage`)
+// - 관리자 = Firebase Auth custom claim `admin == true`
 service firebase.storage {
   match /b/{bucket}/o {
-    match /{allPaths=**} {
-      // Emulator에서는 모든 읽기/쓰기 허용
-      // 프로덕션 규칙은 Firebase Console에서 별도 관리
-      allow read, write: if request.auth != null;
+
+    function isAdmin() {
+      return request.auth != null && request.auth.token.admin == true;
+    }
+
+    // 업로드 상한: admin 클라이언트 제한(appConfig.image.maxFileSize = 10MB) + 여유분
+    function isAllowedImageUpload() {
+      return request.resource.size < 15 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // 작품 이미지 / 썸네일 - 공개 포트폴리오에서 직접 읽기
+    match /works/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isAllowedImageUpload();
+      allow delete: if isAdmin();
+    }
+
+    // 사이트 설정 에셋 (파비콘, 홈 아이콘)
+    // 공개 페이지는 getDownloadURL 토큰 URL로 접근하므로 규칙상 읽기는 관리자만
+    match /settings/{allPaths=**} {
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin() && isAllowedImageUpload();
+    }
+
+    // 그 외 모든 경로 - 관리자만
+    // 주의: 규칙은 OR 로 합쳐지므로 위에서 제한한 works/settings 는 여기서 제외해야
+    //       크기/contentType 제한이 우회되지 않는다.
+    match /{topLevel}/{allPaths=**} {
+      allow read, write: if isAdmin() && !(topLevel in ['works', 'settings']);
     }
   }
 }

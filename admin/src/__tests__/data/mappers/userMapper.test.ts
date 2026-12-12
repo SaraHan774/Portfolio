@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Timestamp } from 'firebase/firestore';
-import { mapFirebaseUserToUser } from '../../../data/mappers/userMapper';
+import { mapFirebaseUserToUser, hasAdminClaim } from '../../../data/mappers/userMapper';
 
 // Mock Firebase User type
 interface MockFirebaseUser {
@@ -26,16 +26,15 @@ describe('userMapper', () => {
       ...overrides,
     });
 
-    it('should map Firebase user with Firestore data', () => {
+    it('should map Firebase user with Firestore data and admin claim', () => {
       const firebaseUser = createMockFirebaseUser();
       const firestoreData = {
-        role: 'admin',
         createdAt: mockTimestamp,
         lastLoginAt: mockTimestamp,
       };
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const result = mapFirebaseUserToUser(firebaseUser as any, firestoreData);
+      const result = mapFirebaseUserToUser(firebaseUser as any, firestoreData, { admin: true });
 
       expect(result.id).toBe('user-123');
       expect(result.email).toBe('test@example.com');
@@ -97,19 +96,16 @@ describe('userMapper', () => {
       expect(result.googleId).toBe('');
     });
 
-    it('should use viewer role when Firestore role is undefined', () => {
+    it('should use viewer role when claims are missing', () => {
       const firebaseUser = createMockFirebaseUser();
-      const firestoreData = {
-        createdAt: mockTimestamp,
-      };
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const result = mapFirebaseUserToUser(firebaseUser as any, firestoreData);
+      const result = mapFirebaseUserToUser(firebaseUser as any, { createdAt: mockTimestamp });
 
       expect(result.role).toBe('viewer');
     });
 
-    it('should correctly map admin role', () => {
+    it('should ignore Firestore role field (claim is the only source of truth)', () => {
       const firebaseUser = createMockFirebaseUser();
       const firestoreData = {
         role: 'admin',
@@ -117,22 +113,29 @@ describe('userMapper', () => {
       };
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const result = mapFirebaseUserToUser(firebaseUser as any, firestoreData);
-
-      expect(result.role).toBe('admin');
-    });
-
-    it('should correctly map viewer role', () => {
-      const firebaseUser = createMockFirebaseUser();
-      const firestoreData = {
-        role: 'viewer',
-        createdAt: mockTimestamp,
-      };
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const result = mapFirebaseUserToUser(firebaseUser as any, firestoreData);
+      const result = mapFirebaseUserToUser(firebaseUser as any, firestoreData, {});
 
       expect(result.role).toBe('viewer');
+    });
+
+    it('should map admin role only when admin claim is strictly true', () => {
+      const firebaseUser = createMockFirebaseUser();
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect(mapFirebaseUserToUser(firebaseUser as any, undefined, { admin: true }).role).toBe('admin');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect(mapFirebaseUserToUser(firebaseUser as any, undefined, { admin: 'true' }).role).toBe('viewer');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect(mapFirebaseUserToUser(firebaseUser as any, undefined, { admin: false }).role).toBe('viewer');
+    });
+  });
+
+  describe('hasAdminClaim', () => {
+    it('returns true only for admin === true', () => {
+      expect(hasAdminClaim({ admin: true })).toBe(true);
+      expect(hasAdminClaim({ admin: 1 })).toBe(false);
+      expect(hasAdminClaim({})).toBe(false);
+      expect(hasAdminClaim(undefined)).toBe(false);
     });
   });
 });

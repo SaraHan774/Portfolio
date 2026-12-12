@@ -28,12 +28,14 @@
 1. `app/layout.tsx` — `force-dynamic` 제거. (카테고리 프리페치/`generateMetadata`는 빌드·재검증 시 실행)
 2. `app/page.tsx` — `force-dynamic` 제거 + `export const revalidate = 300`(5분 안전망).
    `useSearchParams`는 이미 `<Suspense>` 안 → 정적 셸 + 클라이언트에서 workId 처리(모달/상세) 유지.
-3. `app/api/revalidate/route.ts` (신규) — `POST`, 시크릿 헤더 검증 후 `revalidatePath('/')`.
-   admin이 다른 오리진이므로 CORS(OPTIONS) 허용. 시크릿은 `REVALIDATE_SECRET`(서버 env).
+3. `app/api/revalidate/route.ts` (신규) — `POST`, `Authorization: Bearer <Firebase ID 토큰>`을
+   firebase-admin `verifyIdToken`으로 검증하고 커스텀 클레임 `admin === true`일 때만 `revalidatePath('/')`.
+   path는 허용 목록(`'/'`)만. admin이 다른 오리진이므로 CORS(OPTIONS)는 `ADMIN_ORIGIN` 허용 목록 +
+   Firebase Hosting 프리뷰 채널만 허용. (#75: 초기 설계의 공유 시크릿 헤더는 admin 번들에 노출돼 폐기)
 
 ### admin
 4. `src/data/.../revalidate.ts` (신규) — `triggerFrontRevalidation()`: 프론트 revalidate 엔드포인트로
-   `POST`. env(`VITE_FRONT_REVALIDATE_URL`,`VITE_REVALIDATE_SECRET`) 없으면 **no-op**(graceful).
+   현재 사용자 ID 토큰을 Bearer로 붙여 `POST`. `VITE_FRONT_REVALIDATE_URL` 미설정/미로그인 시 **no-op**(graceful).
 5. 호출 지점 — 카테고리/사이트설정/작품 **발행·수정·삭제 성공 후** 호출(실패해도 본 작업은 성공 유지).
 
 ## 신선도 모델
@@ -44,9 +46,10 @@
 ## 리스크 / 검증
 - `/`가 정적이 되어도 `useSearchParams`(workId)·모달·작품목록이 정상인지 → 빌드 라우트 타입(○/ISR) + Preview 배포로 확인.
 - 빌드 시 카테고리/설정 Firebase 읽기 필요(Vercel 빌드 env에 키 존재 — Preview 빌드 성공으로 확인됨).
-- 시크릿이 admin(브라우저 SPA)에 노출 → admin은 Google OAuth 비공개 + revalidation은 idempotent·무해. 수용.
+- ~~시크릿이 admin(브라우저 SPA)에 노출 → 수용~~ → #75에서 Firebase ID 토큰 + `admin` 클레임 검증으로 교체.
 - 검증: front/admin build·lint·test green → Preview 배포 → 한국 TTFB before/after 재측정.
 
 ## 적용 시 필요한 env (배포자 설정)
-- front(Vercel): `REVALIDATE_SECRET`
-- admin: `VITE_FRONT_REVALIDATE_URL`(프론트 `/api/revalidate`), `VITE_REVALIDATE_SECRET`(동일 값)
+- front(Vercel): `FIREBASE_PROJECT_ID`(미설정 시 `NEXT_PUBLIC_FIREBASE_PROJECT_ID` 사용),
+  `ADMIN_ORIGIN`(admin 호스팅 오리진, 쉼표로 여러 개 가능). 로컬 Auth Emulator 검증 시 `FIREBASE_AUTH_EMULATOR_HOST=localhost:9099`.
+- admin: `VITE_FRONT_REVALIDATE_URL`(프론트 `/api/revalidate`)
