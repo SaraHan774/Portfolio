@@ -1,5 +1,34 @@
 import type { NextConfig } from "next";
 
+type RemotePattern = NonNullable<NonNullable<NextConfig["images"]>["remotePatterns"]>[number];
+
+const isEmulator = process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATOR === 'true';
+// 개발 서버(next dev) 또는 에뮬레이터 빌드에서만 허용할 원격 이미지 호스트.
+// 프로덕션 빌드에는 포함하지 않아 이미지 옵티마이저가 불필요한 호스트를 프록시하지 않게 한다.
+const includeDevImageHosts = process.env.NODE_ENV !== 'production' || isEmulator;
+
+const devRemotePatterns: RemotePattern[] = [
+  { protocol: 'https', hostname: 'picsum.photos' },
+  { protocol: 'http', hostname: 'localhost', port: '9199' },
+  { protocol: 'http', hostname: '127.0.0.1', port: '9199' },
+];
+
+/**
+ * 모든 라우트에 적용하는 보안 헤더.
+ * CSP는 의도적으로 보수적(frame-ancestors/base-uri/object-src만) — YouTube·Firebase·GA 임베드 때문에
+ * script-src/style-src를 포함한 전체 CSP는 별도 작업 범위. HSTS는 Vercel이 기본 제공.
+ */
+export const securityHeaders = [
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'X-Frame-Options', value: 'DENY' },
+  { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+  {
+    key: 'Content-Security-Policy',
+    value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+  },
+];
+
 const nextConfig: NextConfig = {
   images: {
     // AVIF 우선, 미지원 시 WebP fallback (WebP 대비 추가 ~20-30% 절감)
@@ -16,30 +45,27 @@ const nextConfig: NextConfig = {
     remotePatterns: [
       {
         protocol: 'https',
-        hostname: 'picsum.photos',
-      },
-      {
-        protocol: 'https',
         hostname: 'firebasestorage.googleapis.com',
       },
       {
         protocol: 'https',
         hostname: 'img.youtube.com',
       },
-      {
-        protocol: 'http',
-        hostname: 'localhost',
-        port: '9199',
-      },
-      {
-        protocol: 'http',
-        hostname: '127.0.0.1',
-        port: '9199',
-      },
+      ...(includeDevImageHosts ? devRemotePatterns : []),
     ],
-    dangerouslyAllowSVG: true,
+    // 업로드 허용 타입은 jpeg/png/gif/webp뿐(admin config) → SVG 최적화 불필요.
+    // SVG는 스크립트를 포함할 수 있어 비활성화한다.
+    dangerouslyAllowSVG: false,
     // Emulator(localhost) 이미지 최적화 허용
-    unoptimized: process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATOR === 'true',
+    unoptimized: isEmulator,
+  },
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: securityHeaders,
+      },
+    ];
   },
 };
 
