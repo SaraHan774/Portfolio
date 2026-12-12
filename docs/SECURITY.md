@@ -199,3 +199,15 @@ npm audit fix
 ---
 
 **더 보기**: `docs/TESTING.md`
+
+
+## 보안 통합 테스트 (에뮬레이터)
+
+`scripts/security-integration/run.sh`가 Auth·Firestore·Storage·Functions 에뮬레이터와 front(`next start`)를 함께 띄우고, 관리자·비관리자·익명 토큰으로 25개 시나리오를 검증한다. 운영과 분리된 `demo-portfolio` 프로젝트만 사용한다.
+
+```bash
+(cd front && npm run build) && (cd scripts && npm ci) && (cd functions && npm ci && npm run build)
+bash scripts/security-integration/run.sh
+```
+
+검증 범위: Firestore·Storage 규칙(관리자 claim, role 자가 부여 차단, 이미지 contentType·크기 제한), GA4 Functions(인증·CORS·입력 검증·오류 메시지 비노출), `/api/revalidate`(ID 토큰·경로 허용 목록), front 보안 헤더.
