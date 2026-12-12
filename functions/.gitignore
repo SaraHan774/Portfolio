@@ -1,5 +1,5 @@
 # Compiled JavaScript files
-lib/
+/lib/
 
 # TypeScript cache
 *.tsbuildinfo
@@ -13,6 +13,7 @@ node_modules/
 # Environment files
 .env
 .env.local
+.secret.local
 
 # Service account key (IMPORTANT: Never commit this!)
 serviceAccountKey.json
