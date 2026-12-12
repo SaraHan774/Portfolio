@@ -5,42 +5,59 @@
  * 호출해 ISR로 캐시된 셸('/')을 즉시 무효화한다 → "엣지 캐시로 빠름 + 변경 즉시 반영".
  * (작품은 CSR이라 셸 캐시와 무관 → 재검증 대상 아님)
  *
- * 보안: `x-revalidate-secret` 헤더를 서버 env `REVALIDATE_SECRET`과 비교.
- *       시크릿이 설정돼 있지 않으면 비활성(503).
- * CORS: admin은 다른 오리진(Firebase Hosting)이므로 허용 헤더를 둔다.
+ * 인증: `Authorization: Bearer <Firebase ID token>`. firebase-admin `verifyIdToken`으로
+ *       서명·iss·aud·exp 등을 검증하고, 커스텀 클레임 `admin === true`만 허용한다.
+ *       (브라우저 번들에 들어가는 공유 시크릿은 사용하지 않는다 — #75)
+ * path: 허용 목록(ALLOWED_PATHS)만 재검증. 그 외 → 400.
+ * CORS: `ADMIN_ORIGIN`(쉼표 구분) + Firebase Hosting 프리뷰 채널만 허용. 그 외 오리진엔
+ *       ACAO를 내보내지 않는다.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
-import { timingSafeEqual } from 'node:crypto';
+import { verifyAdminIdToken } from './verifyAdmin';
 
-// node:crypto(timingSafeEqual)를 쓰므로 Node 런타임을 명시한다.
+// firebase-admin(Node 전용)을 쓰므로 Node 런타임을 명시한다.
 export const runtime = 'nodejs';
 
-// ADMIN_ORIGIN 미설정 시 '*'로 동작하지만, 실제 보호는 시크릿 + 아래 디바운스로 한다.
-// 프로덕션에선 ADMIN_ORIGIN을 admin 호스팅 오리진으로 지정해 CORS를 좁히길 권장.
-const allowOrigin = process.env.ADMIN_ORIGIN ?? '*';
+/** 재검증을 허용하는 경로. admin은 현재 셸('/')만 무효화한다. */
+const ALLOWED_PATHS: ReadonlySet<string> = new Set(['/']);
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': allowOrigin,
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, x-revalidate-secret',
-};
+/** Firebase Hosting 프리뷰 채널 오리진 (예: https://portfolio-nhb--pr-12-abcd1234.web.app) */
+const PREVIEW_ORIGIN_PATTERN = /^https:\/\/portfolio-nhb--[a-z0-9-]+\.web\.app$/;
 
-/**
- * 타이밍 세이프 비교. 단순 `!==`는 첫 불일치 바이트에서 단락되어 타이밍 사이드채널로
- * 시크릿을 추정당할 수 있으므로 상수시간 비교를 쓴다. (길이 불일치는 즉시 false)
- */
-function isSecretValid(provided: string | null, expected: string): boolean {
-  if (!provided) return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
+function getConfiguredOrigins(): string[] {
+  return (process.env.ADMIN_ORIGIN ?? '')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+function isAllowedOrigin(origin: string | null): origin is string {
+  if (!origin) return false;
+  return getConfiguredOrigins().includes(origin) || PREVIEW_ORIGIN_PATTERN.test(origin);
+}
+
+function buildCorsHeaders(request: NextRequest): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+    Vary: 'Origin',
+  };
+  const origin = request.headers.get('origin');
+  if (isAllowedOrigin(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  }
+  return headers;
+}
+
+function getBearerToken(request: NextRequest): string | null {
+  const header = request.headers.get('authorization');
+  if (!header) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return match ? match[1].trim() : null;
 }
 
 // 서버측 디바운스(캐시 스탬피드/스팸 방지).
-// 시크릿은 admin 클라이언트 번들에 노출되므로 사실상 공개값 → 무제한 호출 시 매번
-// revalidatePath로 셸 재생성을 강제해 ISR 이득을 무력화(+Firebase read 비용)할 수 있다.
 // revalidatePath는 멱등이므로 짧은 창 내 호출은 1회로 합친다. 놓친 변경은 layout의
 // revalidate=300 안전망이 커버한다. (서버리스 인스턴스 로컬 — 단일 인스턴스 스팸 루프 완화)
 //
@@ -50,31 +67,54 @@ function isSecretValid(provided: string | null, expected: string): boolean {
 const REVALIDATE_MIN_INTERVAL_MS = 1000;
 let lastRevalidateAt = 0;
 
-export function OPTIONS() {
-  return new NextResponse(null, { status: 204, headers: corsHeaders });
+export function OPTIONS(request: NextRequest) {
+  return new NextResponse(null, { status: 204, headers: buildCorsHeaders(request) });
 }
 
 export async function POST(request: NextRequest) {
-  const secret = process.env.REVALIDATE_SECRET;
-  if (!secret) {
-    return NextResponse.json(
-      { revalidated: false, reason: 'not-configured' },
-      { status: 503, headers: corsHeaders }
-    );
-  }
-  if (!isSecretValid(request.headers.get('x-revalidate-secret'), secret)) {
+  const corsHeaders = buildCorsHeaders(request);
+
+  const token = getBearerToken(request);
+  if (!token) {
     return NextResponse.json(
       { revalidated: false, reason: 'unauthorized' },
       { status: 401, headers: corsHeaders }
     );
   }
 
-  // 본문의 path가 있으면 그 경로를, 없으면 셸('/')을 무효화.
+  const verification = await verifyAdminIdToken(token);
+  if (verification === 'not-configured') {
+    return NextResponse.json(
+      { revalidated: false, reason: 'not-configured' },
+      { status: 503, headers: corsHeaders }
+    );
+  }
+  if (verification === 'invalid') {
+    return NextResponse.json(
+      { revalidated: false, reason: 'unauthorized' },
+      { status: 401, headers: corsHeaders }
+    );
+  }
+  if (verification === 'forbidden') {
+    return NextResponse.json(
+      { revalidated: false, reason: 'forbidden' },
+      { status: 403, headers: corsHeaders }
+    );
+  }
+
+  // 본문의 path가 없으면 셸('/'). 있으면 허용 목록에 있어야 한다.
   let path = '/';
   try {
-    const body = (await request.json()) as { path?: unknown };
-    if (typeof body?.path === 'string' && body.path.startsWith('/')) {
-      path = body.path;
+    const body: unknown = await request.json();
+    if (body && typeof body === 'object' && 'path' in body) {
+      const requested = (body as { path: unknown }).path;
+      if (typeof requested !== 'string' || !ALLOWED_PATHS.has(requested)) {
+        return NextResponse.json(
+          { revalidated: false, reason: 'invalid-path' },
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      path = requested;
     }
   } catch {
     // 본문 없음/파싱 실패 → 기본 '/'
